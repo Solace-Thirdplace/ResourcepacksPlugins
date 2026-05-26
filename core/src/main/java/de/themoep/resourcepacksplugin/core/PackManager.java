@@ -306,20 +306,15 @@ public class PackManager {
         String localPath = get(config, "local-path", "");
 
         String formatString = get(config, "format", "").trim();
-        int[] format = new int[0];
-        if (formatString.length() > 0) {
-            String[] formatParts = formatString.split("\\.");
-            format = new int[formatParts.length];
-            for (int i = 0; i < formatParts.length; i++) {
-                try {
-                    format[i] = Integer.parseInt(formatParts[i]);
-                } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException("Part '" + formatParts[i] + "' of format '" + formatString + "' is not a valid integer!", e);
-                }
-            }
-        }
+        int[] format = parseFormatArray(formatString, "format");
+
+        String maxFormatString = get(config, "max-format", "").trim();
+        int[] maxFormat = parseFormatArray(maxFormatString, "max-format");
 
         String mcVersion = get(config , "version", String.valueOf(get(config, "version", 0)));
+        boolean versionIsPattern = isVersionPattern(mcVersion);
+
+        String maxVersionString = get(config, "max-version", "").trim();
 
         boolean restricted = get(config, "restricted", false);
         String perm = get(config, "permission", plugin.getName().toLowerCase(Locale.ROOT) + ".pack." + name);
@@ -327,10 +322,39 @@ public class PackManager {
         ClientType type = ClientType.valueOf(get(config, "type", "original").toUpperCase(Locale.ROOT));
 
         ResourcePack pack = new ResourcePack(parent, name, uuid, url, hash, localPath, format, 0, restricted, perm, type);
-        try {
-            pack.setVersion(mcVersion);
-        } catch (IllegalArgumentException e) {
-            plugin.log(Level.WARNING, "Unable to set version of pack " + name + ". " + e.getMessage());
+
+        if (versionIsPattern) {
+            // "version" is a pattern (wildcard or range) — expand to both min and max bounds.
+            VersionPatternParser.ProtocolRange range = VersionPatternParser.parse(mcVersion);
+            if (range == null) {
+                plugin.log(Level.WARNING, "Pack " + name + " has invalid version pattern '" + mcVersion + "'");
+            } else if (range.isEmpty()) {
+                plugin.log(Level.WARNING, "Pack " + name + " version pattern '" + mcVersion + "' matched no known Minecraft versions; treating as no bounds");
+            } else {
+                pack.setVersion(range.getMin());
+                pack.setMaxVersion(range.getMax());
+            }
+            if (!maxVersionString.isEmpty()) {
+                plugin.log(Level.WARNING, "Pack " + name + " specifies both a pattern in 'version' and an explicit 'max-version' — preferring the pattern");
+            }
+        } else {
+            // Plain exact version (string or protocol number) — preserves historical behaviour (min only).
+            try {
+                pack.setVersion(mcVersion);
+            } catch (IllegalArgumentException e) {
+                plugin.log(Level.WARNING, "Unable to set version of pack " + name + ". " + e.getMessage());
+            }
+            if (!maxVersionString.isEmpty()) {
+                try {
+                    pack.setMaxVersion(maxVersionString);
+                } catch (IllegalArgumentException e) {
+                    plugin.log(Level.WARNING, "Unable to set max-version of pack " + name + ". " + e.getMessage());
+                }
+            }
+        }
+
+        if (maxFormat.length > 0) {
+            pack.setMaxFormatArray(maxFormat);
         }
 
         for (int i = 0; i < variantsList.size(); i++) {
@@ -338,6 +362,39 @@ public class PackManager {
         }
 
         return pack;
+    }
+
+    /**
+     * Parse a semver-style format string (e.g. "55", "1.21.4") into an int[] used for pack_format comparison.
+     * @param formatString The dot-separated integer string; empty returns an empty array (no constraint).
+     * @param fieldName Used in error messages, e.g. "format" or "max-format".
+     */
+    private static int[] parseFormatArray(String formatString, String fieldName) {
+        if (formatString == null || formatString.isEmpty()) {
+            return new int[0];
+        }
+        String[] parts = formatString.split("\\.");
+        int[] out = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            try {
+                out[i] = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Part '" + parts[i] + "' of " + fieldName + " '" + formatString + "' is not a valid integer!", e);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Heuristic: a "version" config value is a pattern (and not a single exact value) when it contains a
+     * wildcard or a range separator. Examples: "1.21.*", "767-770", "1.21.4-1.21.10".
+     */
+    private static boolean isVersionPattern(String version) {
+        if (version == null || version.isEmpty()) return false;
+        if (version.indexOf('*') >= 0) return true;
+        // A range needs '-' as a separator between two non-empty endpoints (negative protocol numbers do not exist).
+        int dash = version.indexOf('-');
+        return dash > 0 && dash < version.length() - 1;
     }
 
     private static <T> T get(Map<String, Object> config, String path, T def) {
@@ -1280,6 +1337,14 @@ public class PackManager {
         boolean rightFormat = pack.getType() == plugin.getPlayerClientType(playerId)
                 && compareVersionTo(pack.getFormatArray(), plugin.getPlayerPackFormatArray(playerId)) <= 0
                 && pack.getVersion() <= plugin.getPlayerProtocol(playerId);
+        // Upper bounds — only enforced when explicitly set (maxVersion > 0 / maxFormat non-empty).
+        if (rightFormat && pack.getMaxVersion() > 0 && plugin.getPlayerProtocol(playerId) > pack.getMaxVersion()) {
+            rightFormat = false;
+        }
+        if (rightFormat && pack.getMaxFormatArray().length > 0
+                && compareVersionTo(plugin.getPlayerPackFormatArray(playerId), pack.getMaxFormatArray()) > 0) {
+            rightFormat = false;
+        }
         boolean hasPermission = !pack.isRestricted() || plugin.checkPermission(playerId, pack.getPermission());
         if(rightFormat && hasPermission) {
             if (!pack.getVariants().isEmpty()) {
