@@ -45,6 +45,10 @@ public class ResourcePack {
     private byte[] hash = new byte[0];
     private int[] format;
     private int version;
+    // Upper bound — 0 = unlimited (no max). Compared as: playerProtocol <= maxVersion.
+    private int maxVersion = 0;
+    // Upper bound — empty array = unlimited (no max). Compared via PackManager.compareVersionTo.
+    private int[] maxFormat = new int[0];
     private boolean restricted;
     private String permission;
     private ClientType type;
@@ -507,6 +511,70 @@ public class ResourcePack {
     }
 
     /**
+     * Get the maximum Minecraft protocol version this pack should be sent to (inclusive).
+     * @return The max protocol version, or 0 if no upper bound is set.
+     */
+    public int getMaxVersion() {
+        return maxVersion;
+    }
+
+    /**
+     * Set the maximum Minecraft protocol version this pack should be sent to (inclusive).
+     * Set to 0 to disable the upper bound.
+     * @param maxVersion The max protocol version (inclusive), or 0 for unlimited.
+     * @return Whether or not the value changed.
+     */
+    public boolean setMaxVersion(int maxVersion) {
+        if (this.maxVersion == maxVersion) {
+            return false;
+        }
+        this.maxVersion = maxVersion;
+        return true;
+    }
+
+    /**
+     * Set the maximum Minecraft protocol version from a string — either a protocol number
+     * or a {@link MinecraftVersion} string (e.g. {@code "1.21.10"}).
+     * @param versionString The version string.
+     * @return Whether or not the value changed.
+     * @throws IllegalArgumentException When the string can't be parsed.
+     */
+    public boolean setMaxVersion(String versionString) {
+        int mcVersion;
+        try {
+            mcVersion = MinecraftVersion.parseVersion(versionString).getProtocolNumber();
+        } catch (IllegalArgumentException e) {
+            try {
+                mcVersion = Integer.parseInt(versionString);
+            } catch (NumberFormatException e1) {
+                throw new IllegalArgumentException("'" + versionString + "' is not a valid Minecraft version string nor protocol number");
+            }
+        }
+        return setMaxVersion(mcVersion);
+    }
+
+    /**
+     * Get the maximum pack format this pack should be sent to (inclusive, semver array).
+     * @return The max format array, empty array if no upper bound is set.
+     */
+    public int[] getMaxFormatArray() {
+        return maxFormat;
+    }
+
+    /**
+     * Set the maximum pack format (inclusive, semver array). Pass an empty array to disable.
+     * @param maxFormat The max format array, empty for unlimited.
+     * @return Whether or not the value changed.
+     */
+    public boolean setMaxFormatArray(int[] maxFormat) {
+        if (PackManager.compareVersionTo(this.maxFormat, maxFormat) == 0) {
+            return false;
+        }
+        this.maxFormat = maxFormat;
+        return true;
+    }
+
+    /**
      * Whether or not this pack is restricted and a permission should be used
      * @return <code>true</code> if one needs the permission, <code>false</code> if not
      */
@@ -602,7 +670,11 @@ public class ResourcePack {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         ResourcePack pack = (ResourcePack) o;
-        return PackManager.compareVersionTo(format, pack.format) == 0 && version == pack.version && restricted == pack.restricted
+        return PackManager.compareVersionTo(format, pack.format) == 0
+                && PackManager.compareVersionTo(maxFormat, pack.maxFormat) == 0
+                && version == pack.version
+                && maxVersion == pack.maxVersion
+                && restricted == pack.restricted
                 && Objects.equals(name, pack.name) && Objects.equals(uuid, pack.uuid)
                 && Objects.equals(url, pack.url) && Objects.equals(localPath, pack.localPath)
                 && Arrays.equals(hash, pack.hash) && Objects.equals(permission, pack.permission)
@@ -611,7 +683,8 @@ public class ResourcePack {
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, uuid, url, localPath, Arrays.hashCode(format), version, restricted, permission, type, variants, Arrays.hashCode(hash));
+        return Objects.hash(name, uuid, url, localPath, Arrays.hashCode(format), Arrays.hashCode(maxFormat),
+                version, maxVersion, restricted, permission, type, variants, Arrays.hashCode(hash));
     }
 
     public String[] getReplacements() {
@@ -621,7 +694,9 @@ public class ResourcePack {
                 "url", getUrl() != null ? getUrl() : "-",
                 "hash", getRawHash() != null ? getHash() : "-",
                 "format", format.length > 0 ? Arrays.stream(format).mapToObj(String::valueOf).collect(Collectors.joining(".")) : "-",
+                "max-format", maxFormat.length > 0 ? Arrays.stream(maxFormat).mapToObj(String::valueOf).collect(Collectors.joining(".")) : "-",
                 "version", String.valueOf(getVersion()),
+                "max-version", String.valueOf(getMaxVersion()),
                 "restricted", String.valueOf(isRestricted()),
                 "permission", getPermission(),
                 "type", getType().humanName(),
@@ -639,7 +714,9 @@ public class ResourcePack {
         map.put("local-path", localPath == null || localPath.isEmpty() || !variants.isEmpty() ? null : localPath);
         if (name.equalsIgnoreCase(PackManager.EMPTY_IDENTIFIER)) {
             map.put("format", null);
+            map.put("max-format", null);
             map.put("version", null);
+            map.put("max-version", null);
             map.put("restricted", null);
             map.put("permission", null);
         } else {
@@ -648,11 +725,22 @@ public class ResourcePack {
             } else {
                 map.put("format", null);
             }
+            if (maxFormat.length > 0) {
+                map.put("max-format", Arrays.stream(maxFormat).mapToObj(String::valueOf).collect(Collectors.joining(".")));
+            } else {
+                map.put("max-format", null);
+            }
             if (version > 0) {
                 MinecraftVersion mcVersion = MinecraftVersion.getExactVersion(version);
                 map.put("version", mcVersion != null ? mcVersion.toConfigString() : version);
             } else {
                 map.put("version", null);
+            }
+            if (maxVersion > 0) {
+                MinecraftVersion mcMaxVersion = MinecraftVersion.getExactVersion(maxVersion);
+                map.put("max-version", mcMaxVersion != null ? mcMaxVersion.toConfigString() : maxVersion);
+            } else {
+                map.put("max-version", null);
             }
             map.put("restricted", restricted);
             map.put("permission", permission);
