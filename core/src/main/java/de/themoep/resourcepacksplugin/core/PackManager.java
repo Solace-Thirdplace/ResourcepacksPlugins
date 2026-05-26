@@ -327,9 +327,21 @@ public class PackManager {
             // "version" is a pattern (wildcard or range) — expand to both min and max bounds.
             VersionPatternParser.ProtocolRange range = VersionPatternParser.parse(mcVersion);
             if (range == null) {
-                plugin.log(Level.WARNING, "Pack " + name + " has invalid version pattern '" + mcVersion + "'");
+                // Malformed pattern. Make the pack un-matchable until the admin fixes it —
+                // silently treating this as "no bounds" would send the pack to every player,
+                // which is the OPPOSITE of what the admin asked for.
+                plugin.log(Level.SEVERE, "Pack " + name + " has invalid version pattern '" + mcVersion
+                        + "' — pack will be un-matchable until fixed");
+                pack.setVersion(Integer.MAX_VALUE);
             } else if (range.isEmpty()) {
-                plugin.log(Level.WARNING, "Pack " + name + " version pattern '" + mcVersion + "' matched no known Minecraft versions; treating as no bounds");
+                // Pattern was valid but matched no known MinecraftVersion entries (e.g.
+                // a wildcard for an unreleased family, or a typo). Same un-matchable
+                // safe-by-default behaviour as the malformed case above — refusing the pack
+                // is the only safe response when the admin's intent can't be honoured.
+                plugin.log(Level.SEVERE, "Pack " + name + " version pattern '" + mcVersion
+                        + "' matched no known Minecraft versions — pack will be un-matchable until fixed"
+                        + " (update the MinecraftVersion table if this family is newly released)");
+                pack.setVersion(Integer.MAX_VALUE);
             } else {
                 pack.setVersion(range.getMin());
                 pack.setMaxVersion(range.getMax());
