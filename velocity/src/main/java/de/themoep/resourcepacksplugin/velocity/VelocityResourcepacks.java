@@ -551,7 +551,7 @@ public class VelocityResourcepacks implements ResourcepacksPlugin, Languaged {
                 player.sendResourcePackOffer(packInfoBuilder.build());
                 logDebug("Sent pack " + pack.getName() + " (" + pack.getUrl() + ") to " + player.getUsername() + ".");
             } catch (IllegalStateException e) {
-                logDebug("Not sending pack " + pack.getName() + "to " + player.getUsername() + ": " + e.getMessage());
+                logDebug("Not sending pack " + pack.getName() + " to " + player.getUsername() + ": " + e.getMessage());
             }
         } else {
             log(Level.WARNING, "Cannot send the pack " + pack.getName() + " (" + pack.getUrl() + ") to " + player.getUsername() + " as he uses the unsupported protocol version " + clientVersion + "!");

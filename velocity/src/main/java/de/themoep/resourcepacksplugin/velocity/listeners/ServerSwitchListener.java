@@ -93,6 +93,13 @@ public class ServerSwitchListener {
             // instead of being skipped as already applied.
             alreadyAppliedPacks.removeAll(playerId);
             plugin.getUserManager().clearAppliedUserPacks(playerId);
+            // Velocity clears its own per-player applied-pack tracking slightly
+            // AFTER this event fires (in its backend config handler), and
+            // sendResourcePackOffer throws "Cannot apply a resource pack already
+            // applied" while a pack is still tracked — which would make the
+            // re-send silently fail. Clear its state ourselves; it is the same
+            // reset Velocity is about to perform anyway.
+            clearVelocityAppliedPacks(player);
 
             long sendDelay = -1;
             String serverName = plugin.getCurrentServerTracker().getCurrentServer(player);
@@ -124,11 +131,18 @@ public class ServerSwitchListener {
                         }
                     }
                     String playerName = player.getUsername();
+                    // Never hold the configuration phase forever: if some response
+                    // goes missing (rejected send, odd client), give up after a
+                    // grace period and let the post-switch reconcile retry.
+                    lockFuture.completeOnTimeout(false, 30, TimeUnit.SECONDS);
                     return EventTask.resumeWhenComplete(lockFuture.thenAccept(success -> {
                         alreadyAppliedPacks.removeAll(playerId);
                         if (success) {
                             plugin.logDebug("Allowing Configuration phase to continue for " + playerName);
                         } else {
+                            // Forget the claimed pack state so the reconcile in
+                            // ServerPostConnectEvent re-sends instead of trusting it.
+                            plugin.getUserManager().clearAppliedUserPacks(playerId);
                             plugin.logDebug("Allowing Configuration phase even through we failed to send all packs to " + playerName);
                         }
                     }));
@@ -136,6 +150,31 @@ public class ServerSwitchListener {
             }
         }
         return null;
+    }
+
+    private static boolean velocityPackStateClearBroken = false;
+
+    /**
+     * Reset Velocity's internal per-player applied-resource-pack tracking. Its
+     * backend config handler performs this exact reset itself, but only after
+     * the configuration events have fired — too late for re-sends done from
+     * them. Uses reflection on ConnectedPlayer#resourcePackHandler() as there
+     * is no API for it; fails soft (the 30s hold timeout covers the fallout).
+     */
+    private void clearVelocityAppliedPacks(Player player) {
+        if (velocityPackStateClearBroken) {
+            return;
+        }
+        try {
+            Object handler = player.getClass().getMethod("resourcePackHandler").invoke(player);
+            java.lang.reflect.Method clear = handler.getClass().getMethod("clearAppliedResourcePacks");
+            clear.setAccessible(true);
+            clear.invoke(handler);
+        } catch (Throwable t) {
+            velocityPackStateClearBroken = true;
+            plugin.getPluginLogger().log(Level.WARNING, "Could not reset Velocity's applied resource pack state"
+                    + " — re-sends during the configuration phase may be rejected on this Velocity version", t);
+        }
     }
 
     private boolean hasPack(Player player, ResourcePack pack) {
