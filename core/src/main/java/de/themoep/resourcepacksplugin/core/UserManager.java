@@ -137,6 +137,18 @@ public class UserManager {
     }
 
     /**
+     * Forget which packs are applied for a user without touching their selected pack.
+     * Used when the client's pack state is known to be reset (e.g. it entered a new
+     * configuration phase, which discards all server packs client-side) so that packs
+     * the plugin would otherwise consider already applied get re-sent.
+     * @param playerId The UUID of this player
+     * @return The list of resourcepacks the player had applied before, an empty list if none
+     */
+    public Collection<String> clearAppliedUserPacks(UUID playerId) {
+        return userPacksMap.removeAll(playerId);
+    }
+
+    /**
      * Remove a specific pack from a user
      * @param playerId The UUID of the player
      * @param pack The pack to remove
