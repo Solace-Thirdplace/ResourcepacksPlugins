@@ -53,11 +53,19 @@ class VersionPatternParserTest {
 
     @Test
     void wildcardFamily_26() {
-        // Only MINECRAFT_26_1 exists today.
         VersionPatternParser.ProtocolRange r = VersionPatternParser.parse("26.*");
         assertNotNull(r);
         assertEquals(MinecraftVersion.MINECRAFT_26_1.getProtocolNumber(), r.getMin());
-        assertEquals(MinecraftVersion.MINECRAFT_26_1.getProtocolNumber(), r.getMax());
+        assertEquals(MinecraftVersion.MINECRAFT_26_2.getProtocolNumber(), r.getMax());
+    }
+
+    @Test
+    void exactVersion_26_2() {
+        VersionPatternParser.ProtocolRange r = VersionPatternParser.parse("26.2");
+        assertNotNull(r);
+        assertEquals(776, r.getMin());
+        assertEquals(776, r.getMax());
+        assertEquals("26.2", MinecraftVersion.getExactVersion(776).toConfigString());
     }
 
     @Test
